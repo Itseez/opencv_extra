@@ -4,7 +4,9 @@ from onnx import TensorProto, checker, helper, numpy_helper
 
 # Models for Layer_AttentionTiledCUDA: a decomposed BERT self-attention that the 5.x graph engine fuses into one
 # Attention layer, with an optional additive mask input "M". MultiTileAccuracy compares the CUDA output with the
-# CPU one at S = 520 (three query tiles); SubquadraticWorkspace measures device memory at S = 2048.
+# CPU one at S = 520 (three query tiles); SubquadraticWorkspace measures device memory at S = 2048. The attention_seq
+# models have a symbolic batch and sequence length: MaskNotBroadcastable feeds attention_seq_mask masks of bad
+# shapes, and the Layer_AttentionONNX perf test sweeps the sequence length.
 
 
 def save_attention(path, B, S, H, Dh, w, bias, mask_dims=None):
@@ -25,10 +27,18 @@ def save_attention(path, B, S, H, Dh, w, bias, mask_dims=None):
     ]
     softmax_input = "Scaled"
     inputs = [helper.make_tensor_value_info("X", TensorProto.FLOAT, [B, S, C])]
+    if mask_dims == "query+key":
+        # a [B, H, S, S] mask summed on the device from per-query and per-key inputs, so a timed forward()
+        # does not copy B*H*S*S values to the device. It comes first: the fused Attention layer takes the
+        # place of the first node it replaces and must run after its mask is computed.
+        inputs += [helper.make_tensor_value_info("Mq", TensorProto.FLOAT, [B, H, S, 1]),
+                   helper.make_tensor_value_info("Mk", TensorProto.FLOAT, [B, H, 1, S])]
+        nodes.insert(0, helper.make_node("Add", ["Mq", "Mk"], ["M"]))
+    elif mask_dims:
+        inputs.append(helper.make_tensor_value_info("M", TensorProto.FLOAT, mask_dims))
     if mask_dims:
         nodes.append(helper.make_node("Add", ["Scaled", "M"], ["Masked"]))
         softmax_input = "Masked"
-        inputs.append(helper.make_tensor_value_info("M", TensorProto.FLOAT, mask_dims))
     nodes += [
         helper.make_node("Softmax", [softmax_input], ["Probs"], axis=-1),
         helper.make_node("MatMul", ["Probs", "Vt"], ["Ctx"]),
@@ -39,10 +49,12 @@ def save_attention(path, B, S, H, Dh, w, bias, mask_dims=None):
     for i, name in enumerate("qkv"):
         initializers.append(numpy_helper.from_array(w[:, i * C:(i + 1) * C].copy(), "W" + name))
         initializers.append(numpy_helper.from_array(bias[i * C:(i + 1) * C].copy(), "B" + name))
+    # with symbolic sizes, Reshape copies the batch (0) and infers the sequence length (-1)
+    tokens = [0, -1] if isinstance(S, str) else [B, S]
     initializers += [
         numpy_helper.from_array(np.array([np.sqrt(Dh)], dtype=np.float32), "Scale"),
-        numpy_helper.from_array(np.array([B, S, H, Dh], dtype=np.int64), "qkv_shape"),
-        numpy_helper.from_array(np.array([B, S, C], dtype=np.int64), "out_shape"),
+        numpy_helper.from_array(np.array(tokens + [H, Dh], dtype=np.int64), "qkv_shape"),
+        numpy_helper.from_array(np.array(tokens + [C], dtype=np.int64), "out_shape"),
     ]
     graph = helper.make_graph(nodes, "attention_tiled", inputs,
                               [helper.make_tensor_value_info("Y", TensorProto.FLOAT, [B, S, C])],
@@ -74,3 +86,13 @@ C = H * Dh
 save_attention("models/attention_tiled_s2048.onnx", B, S, H, Dh,
                rng.uniform(-0.05, 0.05, (C, 3 * C)).astype(np.float32),
                rng.uniform(-0.05, 0.05, (3 * C,)).astype(np.float32))
+
+# The same layer with a symbolic batch and sequence length: unmasked, with a mask of any shape, and with a
+# [B, H, S, S] mask summed from per-query and per-key inputs
+B, S = "batch", "seq"
+w = rng.uniform(-0.05, 0.05, (C, 3 * C)).astype(np.float32)
+bias = rng.uniform(-0.05, 0.05, (3 * C,)).astype(np.float32)
+save_attention("models/attention_seq.onnx", B, S, H, Dh, w, bias)
+save_attention("models/attention_seq_mask.onnx", B, S, H, Dh, w, bias,
+               ["mask_batch", "mask_heads", "mask_query", "mask_key"])
+save_attention("models/attention_seq_mask_BxHxSxS.onnx", B, S, H, Dh, w, bias, "query+key")
