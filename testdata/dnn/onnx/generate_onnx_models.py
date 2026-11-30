@@ -5210,3 +5210,22 @@ def generate_pow_int_base_float_exp_model():
     print("wrote", name, z)
 
 generate_pow_int_base_float_exp_model()
+
+# An initializer name defined twice (invalid ONNX, seen in Qwen3-VL exports): onnxruntime warns and
+# uses the last definition.
+def generate_duplicate_initializer_model():
+    name = "duplicate_initializer"
+    x = np.arange(6, dtype=np.float32).reshape(2, 3)
+    w_first = np.full((3,), 1.0, dtype=np.float32)
+    w_last = np.array([10.0, 20.0, 30.0], dtype=np.float32)
+    graph = helper.make_graph([helper.make_node("Add", ["x", "w"], ["y"])], name,
+                              [helper.make_tensor_value_info("x", TensorProto.FLOAT, [2, 3])],
+                              [helper.make_tensor_value_info("y", TensorProto.FLOAT, [2, 3])],
+                              initializer=[numpy_helper.from_array(w_first, "w"),
+                                           numpy_helper.from_array(w_last, "w")])
+    onnx.save(helper.make_model(graph, opset_imports=[helper.make_opsetid("", 17)]), "models/" + name + ".onnx")
+    np.save("data/input_%s.npy" % name, x)
+    np.save("data/output_%s.npy" % name, x + w_last)
+    print("wrote", name)
+
+generate_duplicate_initializer_model()
