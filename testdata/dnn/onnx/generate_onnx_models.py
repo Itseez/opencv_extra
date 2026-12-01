@@ -5191,4 +5191,22 @@ def generate_pow_int_base_float_exp_model():
     np.save("data/output_%s.npy" % name, z)
     print("wrote", name, z)
 
+    # The same with a single constant exponent, as in Florence-2. x = r^2, so x^1.5 = r^3 exactly;
+    # an exp(y*log(x)) evaluation can land one ulp below r^3, which truncation turns into r^3 - 1.
+    name = "pow_int_base_scalar_exp"
+    r = np.arange(2, 66, dtype=np.int64)
+    x = r * r
+    z = np.trunc(np.power(x.astype(np.float64), 1.5)).astype(np.float32)
+    assert np.array_equal(z, (r ** 3).astype(np.float32))
+    nodes = [helper.make_node("Pow", ["x", "y"], ["p"]),
+             helper.make_node("Cast", ["p"], ["z"], to=TensorProto.FLOAT)]
+    graph = helper.make_graph(nodes, name,
+                              [helper.make_tensor_value_info("x", TensorProto.INT64, [len(x)])],
+                              [helper.make_tensor_value_info("z", TensorProto.FLOAT, [len(x)])],
+                              [helper.make_tensor("y", TensorProto.FLOAT, [], [1.5])])
+    onnx.save(helper.make_model(graph, opset_imports=[helper.make_opsetid("", 15)]), "models/" + name + ".onnx")
+    np.save("data/input_%s.npy" % name, x)
+    np.save("data/output_%s.npy" % name, z)
+    print("wrote", name, z)
+
 generate_pow_int_base_float_exp_model()
