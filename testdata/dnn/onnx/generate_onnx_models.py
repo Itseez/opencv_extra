@@ -5213,13 +5213,14 @@ generate_pow_int_base_float_exp_model()
 
 def generate_gemm_activations():
     # Gemm with and without a bias, then an activation that the CUDA backend runs in the same kernel.
-    # It has no such kernel for LeakyRelu.
+    # It has no such kernel for LeakyRelu and the exact Gelu, so the last activation stays separate.
+    # cuBLASLt uses TF32 for the 64 x 64 weights, but not for the odd sizes.
     np.random.seed(0x12345)
     rand = lambda *shape: np.asarray(np.random.randn(*shape) * 0.2, dtype=np.float32)
     const = lambda name, *shape: numpy_helper.from_array(rand(*shape), name)
     for name, act, attrs, last, last_attrs in (
             ("gemm_relu", "Relu", {}, "LeakyRelu", {"alpha": 0.1}),
-            ("gemm_gelu", "Gelu", {"approximate": "tanh"}, "Gelu", {"approximate": "tanh"})):
+            ("gemm_gelu", "Gelu", {"approximate": "tanh"}, "Gelu", {})):
         save_with_ort_reference(name, [
             helper.make_node("Gemm", ["X", "W1", "b1"], ["g1"], transB=1),
             helper.make_node(act, ["g1"], ["a1"], **attrs),
@@ -5227,16 +5228,8 @@ def generate_gemm_activations():
             helper.make_node(act, ["g2"], ["a2"], **attrs),
             helper.make_node("Gemm", ["a2", "W3", "b3"], ["g3"]),
             helper.make_node(last, ["g3"], ["Y"], **last_attrs),
-        ], [const("W1", 67, 35), const("b1", 67), const("W2", 67, 48), const("W3", 48, 31), const("b3", 31)],
+        ], [const("W1", 64, 35), const("b1", 64), const("W2", 64, 64), const("W3", 64, 31), const("b3", 31)],
            rand(5, 35) * 5, [5, 31], opset=20)
-
-    # Multiples of 1/16 in [-1, 1]: CUDA's TF32 arithmetic is exact on them, so that the test can use a tolerance
-    # below the difference between the exact Gelu and its tanh approximation, which is at most 5e-4.
-    grid = lambda *shape: np.asarray(np.random.randint(-16, 17, shape) / 16., dtype=np.float32)
-    save_with_ort_reference("gemm_gelu_exact", [
-        helper.make_node("Gemm", ["X", "W", "b"], ["g"]),
-        helper.make_node("Gelu", ["g"], ["Y"]),
-    ], [numpy_helper.from_array(grid(35, 31), "W"), numpy_helper.from_array(grid(31), "b")], grid(5, 35), [5, 31], opset=20)
 
     # Performance test: 20 x (Gemm + Relu + Gemm + Gelu). The layers share their weights to keep the file small.
     nodes, x = [], "X"
