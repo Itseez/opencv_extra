@@ -5211,6 +5211,48 @@ def generate_pow_int_base_float_exp_model():
 
 generate_pow_int_base_float_exp_model()
 
+# An initializer name defined twice (invalid ONNX, seen in Qwen3-VL exports): onnxruntime warns and
+# uses the last definition.
+def generate_duplicate_initializer_model():
+    name = "duplicate_initializer"
+    x = np.arange(6, dtype=np.float32).reshape(2, 3)
+    w_first = np.full((3,), 1.0, dtype=np.float32)
+    w_last = np.array([10.0, 20.0, 30.0], dtype=np.float32)
+    graph = helper.make_graph([helper.make_node("Add", ["x", "w"], ["y"])], name,
+                              [helper.make_tensor_value_info("x", TensorProto.FLOAT, [2, 3])],
+                              [helper.make_tensor_value_info("y", TensorProto.FLOAT, [2, 3])],
+                              initializer=[numpy_helper.from_array(w_first, "w"),
+                                           numpy_helper.from_array(w_last, "w")])
+    onnx.save(helper.make_model(graph, opset_imports=[helper.make_opsetid("", 17)]), "models/" + name + ".onnx")
+    np.save("data/input_%s.npy" % name, x)
+    np.save("data/output_%s.npy" % name, x + w_last)
+    print("wrote", name)
+
+    # An erf GELU whose divisor is defined twice: first sqrt(2), which would make it a GELU, then 1.
+    # The graph simplifier reads that value to decide on fusion, so it must see the last definition
+    # too, or the import would fuse a GELU that onnxruntime does not compute.
+    name = "duplicate_initializer_gelu"
+    x = np.linspace(-3, 3, 16, dtype=np.float32).reshape(2, 8)
+    def c(nm, v):
+        return numpy_helper.from_array(np.array(v, dtype=np.float32), nm)
+    nodes = [helper.make_node("Div", ["x", "d"], ["xd"]),
+             helper.make_node("Erf", ["xd"], ["e"]),
+             helper.make_node("Add", ["e", "one"], ["e1"]),
+             helper.make_node("Mul", ["x", "e1"], ["m"]),
+             helper.make_node("Mul", ["m", "half"], ["y"])]
+    graph = helper.make_graph(nodes, name,
+                              [helper.make_tensor_value_info("x", TensorProto.FLOAT, [2, 8])],
+                              [helper.make_tensor_value_info("y", TensorProto.FLOAT, [2, 8])],
+                              initializer=[c("d", np.sqrt(2.0)), c("one", 1.0), c("half", 0.5), c("d", 1.0)])
+    onnx.save(helper.make_model(graph, opset_imports=[helper.make_opsetid("", 17)]), "models/" + name + ".onnx")
+    import math
+    erf = np.vectorize(math.erf)
+    np.save("data/input_%s.npy" % name, x)
+    np.save("data/output_%s.npy" % name, (0.5 * x * (1 + erf(x.astype(np.float64)))).astype(np.float32))
+    print("wrote", name)
+
+generate_duplicate_initializer_model()
+
 def generate_gemm_activations():
     # Gemm with and without a bias, then an activation that the CUDA backend runs in the same kernel.
     # It has no such kernel for LeakyRelu and the exact Gelu, so the last activation stays separate.
