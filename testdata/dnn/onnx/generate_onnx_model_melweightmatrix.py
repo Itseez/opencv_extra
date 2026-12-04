@@ -69,6 +69,9 @@ save("melweightmatrix_narrow_filters", [80, 400, 16000, 0.0, 8000.0], np.int64, 
 save("melweightmatrix_double", [64, 1024, 22050, 125.0, 7600.0], np.int32, np.float64, TensorProto.DOUBLE)
 save("melweightmatrix_float16", [20, 256, 8000, 300.0, 3400.0], np.int64, np.float32, TensorProto.FLOAT16)
 save("melweightmatrix_odd_dft_length", [5, 33, 1000, 0.0, 500.0], np.int32, np.float32)
+# integer output: the reference truncates the weights, so only full weights of 1 remain
+# (rounding would also keep the weights >= 0.5)
+save("melweightmatrix_int32", [8, 64, 16000, 20.0, 8000.0], np.int64, np.float32, TensorProto.INT32)
 # constant inputs, folded at load time
 save("melweightmatrix_const", [13, 512, 16000, 0.0, 8000.0], np.int64, np.float32, const=True)
 save("melweightmatrix_const_double", [40, 400, 16000, 0.0, 8000.0], np.int64, np.float64, TensorProto.DOUBLE, const=True)
