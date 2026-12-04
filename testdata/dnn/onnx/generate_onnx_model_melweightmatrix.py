@@ -31,8 +31,8 @@ def save(name, values, itype, ftype, output_datatype=None, const=False):
         run_feeds = dict(feeds)
     nodes.append(helper.make_node("MelWeightMatrix", NAMES, ["mel"], **attrs))
     last = "mel"
-    if out_type == TensorProto.FLOAT16:
-        # .npy data in the tests is float32 or float64, so compare the float16 output after a Cast
+    if out_type in (TensorProto.FLOAT16, TensorProto.BFLOAT16):
+        # .npy data in the tests is float32 or float64, so compare 16-bit float outputs after a Cast
         nodes.append(helper.make_node("Cast", [last], ["mel_f32"], to=TensorProto.FLOAT))
         last, out_type = "mel_f32", TensorProto.FLOAT
     if const:
@@ -68,6 +68,7 @@ save("melweightmatrix_slopes", [8, 64, 16000, 20.0, 8000.0], np.int32, np.float3
 save("melweightmatrix_narrow_filters", [80, 400, 16000, 0.0, 8000.0], np.int64, np.float32)  # some filters are one bin wide
 save("melweightmatrix_double", [64, 1024, 22050, 125.0, 7600.0], np.int32, np.float64, TensorProto.DOUBLE)
 save("melweightmatrix_float16", [20, 256, 8000, 300.0, 3400.0], np.int64, np.float32, TensorProto.FLOAT16)
+save("melweightmatrix_bfloat16", [20, 256, 8000, 300.0, 3400.0], np.int32, np.float32, TensorProto.BFLOAT16)  # output_datatype = 16
 save("melweightmatrix_odd_dft_length", [5, 33, 1000, 0.0, 500.0], np.int32, np.float32)
 # integer output: the reference truncates the weights, so only full weights of 1 remain
 # (rounding would also keep the weights >= 0.5)
