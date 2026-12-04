@@ -57,3 +57,20 @@ save(name, node,
      [X, np.array(step, dtype=np.int32), Win],
      [],
      [N, nframes, frame // 2 + 1, 2], TensorProto.DOUBLE)
+
+# Complex signal with onesided left at its default (1). ONNX doesn't allow a one-sided
+# transform for a complex signal, so loading or running this model has to fail.
+# There is no reference output.
+name = "stft_complex_onesided_invalid"
+N, L, step, frame = 1, 16, 4, 8
+node = helper.make_node("STFT", ["signal", "frame_step", "", "frame_length"], ["y"])
+graph = helper.make_graph(
+    [node], name,
+    [helper.make_tensor_value_info("signal", TensorProto.FLOAT, [N, L, 2])],
+    [helper.make_tensor_value_info("y", TensorProto.FLOAT, [N, (L - frame) // step + 1, frame // 2 + 1, 2])],
+    [numpy_helper.from_array(np.array(step, dtype=np.int64), "frame_step"),
+     numpy_helper.from_array(np.array(frame, dtype=np.int64), "frame_length")])
+model = helper.make_model(graph, opset_imports=[helper.make_operatorsetid("", 17)], producer_name=name)
+model.ir_version = 8
+onnx.checker.check_model(model)
+onnx.save(model, "models/" + name + ".onnx")
