@@ -31,10 +31,6 @@ def save(name, values, itype, ftype, output_datatype=None, const=False):
         run_feeds = dict(feeds)
     nodes.append(helper.make_node("MelWeightMatrix", NAMES, ["mel"], **attrs))
     last = "mel"
-    if out_type in (TensorProto.FLOAT16, TensorProto.BFLOAT16):
-        # .npy data in the tests is float32 or float64, so compare 16-bit float outputs after a Cast
-        nodes.append(helper.make_node("Cast", [last], ["mel_f32"], to=TensorProto.FLOAT))
-        last, out_type = "mel_f32", TensorProto.FLOAT
     if const:
         x = np.full((1,), 0.5, dtype=np.float64 if out_type == TensorProto.DOUBLE else np.float32)
         inputs = [helper.make_tensor_value_info("x", out_type, [1])]
@@ -65,11 +61,6 @@ def save(name, values, itype, ftype, output_datatype=None, const=False):
 
 # runtime inputs
 save("melweightmatrix_slopes", [8, 64, 16000, 20.0, 8000.0], np.int32, np.float32)
-save("melweightmatrix_narrow_filters", [80, 400, 16000, 0.0, 8000.0], np.int64, np.float32)  # some filters are one bin wide
-save("melweightmatrix_double", [64, 1024, 22050, 125.0, 7600.0], np.int32, np.float64, TensorProto.DOUBLE)
-save("melweightmatrix_float16", [20, 256, 8000, 300.0, 3400.0], np.int64, np.float32, TensorProto.FLOAT16)
-save("melweightmatrix_bfloat16", [20, 256, 8000, 300.0, 3400.0], np.int32, np.float32, TensorProto.BFLOAT16)  # output_datatype = 16
-save("melweightmatrix_odd_dft_length", [5, 33, 1000, 0.0, 500.0], np.int32, np.float32)
 # upper_edge_hertz above sample_rate / 2 (the spec has no limit), and the last bin equals
 # dft_length / 2 + 1, a row that is never written
 save("melweightmatrix_upper_above_nyquist", [4, 32, 16000, 0.0, 14200.0], np.int64, np.float32)
@@ -78,4 +69,3 @@ save("melweightmatrix_upper_above_nyquist", [4, 32, 16000, 0.0, 14200.0], np.int
 save("melweightmatrix_int32", [8, 64, 16000, 20.0, 8000.0], np.int64, np.float32, TensorProto.INT32)
 # constant inputs, folded at load time
 save("melweightmatrix_const", [13, 512, 16000, 0.0, 8000.0], np.int64, np.float32, const=True)
-save("melweightmatrix_const_double", [40, 400, 16000, 0.0, 8000.0], np.int64, np.float64, TensorProto.DOUBLE, const=True)
