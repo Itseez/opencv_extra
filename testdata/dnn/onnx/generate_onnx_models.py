@@ -3460,6 +3460,23 @@ def generate_resize_1d_linear(name="resize_1d_linear"):
 
 generate_resize_1d_linear()
 
+def generate_resize_1d_scales(name="resize_1d_scales"):
+    # Rank-3 (N,C,W) Resize with constant scales [1, 1, 2] and linear mode, as exported
+    # by PyTorch for nn.Upsample(scale_factor=2, mode='linear') on 1-D data.
+    # Load-only model, no reference data.
+    scales = onnx.numpy_helper.from_array(np.array([1, 1, 2], dtype=np.float32), "scales")
+    resize = onnx.helper.make_node("Resize", ["x", "", "scales"], ["y"], mode="linear")
+
+    X = onnx.helper.make_tensor_value_info("x", TensorProto.FLOAT, [1, 2, 5])
+    Y = onnx.helper.make_tensor_value_info("y", TensorProto.FLOAT, [1, 2, 10])
+    graph = onnx.helper.make_graph([resize], "g", [X], [Y], [scales])
+    model = onnx.helper.make_model(graph, opset_imports=[onnx.helper.make_opsetid("", 13)])
+    model.ir_version = 7
+    onnx.checker.check_model(model)
+    onnx.save(model, "models/{}.onnx".format(name))
+
+generate_resize_1d_scales()
+
 def generate_resize_no_scales(name="resize_no_scales"):
     # Resize carrying the data input only. roi/scales/sizes are all optional in
     # the operator schema, so this passes onnx.checker, but the importer resolved
