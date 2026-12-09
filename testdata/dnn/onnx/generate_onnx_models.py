@@ -4868,11 +4868,11 @@ def generate_layer_norm_external_data_truncated():
 
 generate_layer_norm_external_data_truncated()
 
-def save_with_ort_reference(name, nodes, initializers, x, out_shape):
+def save_with_ort_reference(name, nodes, initializers, x, out_shape, opset=13):
     X = helper.make_tensor_value_info("X", TensorProto.FLOAT, list(x.shape))
     Y = helper.make_tensor_value_info("Y", TensorProto.FLOAT, out_shape)
     graph = helper.make_graph(nodes, name, [X], [Y], initializers)
-    model = helper.make_model(graph, opset_imports=[helper.make_opsetid("", 13)])
+    model = helper.make_model(graph, opset_imports=[helper.make_opsetid("", opset)])
     model.ir_version = 8
     onnx.checker.check_model(model)
     model = onnx.shape_inference.infer_shapes(model)
@@ -5316,3 +5316,43 @@ def generate_duplicate_initializer_model():
     print("wrote", name)
 
 generate_duplicate_initializer_model()
+
+def generate_gemm_activations():
+    # Gemm with and without a bias, then an activation that the CUDA backend runs in the same kernel.
+    # It has no such kernel for LeakyRelu and the exact Gelu, so the last activation stays separate.
+    # cuBLASLt uses TF32 for the 64 x 64 weights, but not for the odd sizes.
+    np.random.seed(0x12345)
+    rand = lambda *shape: np.asarray(np.random.randn(*shape) * 0.2, dtype=np.float32)
+    const = lambda name, *shape: numpy_helper.from_array(rand(*shape), name)
+    for name, act, attrs, last, last_attrs in (
+            ("gemm_relu", "Relu", {}, "LeakyRelu", {"alpha": 0.1}),
+            ("gemm_gelu", "Gelu", {"approximate": "tanh"}, "Gelu", {})):
+        save_with_ort_reference(name, [
+            helper.make_node("Gemm", ["X", "W1", "b1"], ["g1"], transB=1),
+            helper.make_node(act, ["g1"], ["a1"], **attrs),
+            helper.make_node("Gemm", ["a1", "W2"], ["g2"]),
+            helper.make_node(act, ["g2"], ["a2"], **attrs),
+            helper.make_node("Gemm", ["a2", "W3", "b3"], ["g3"]),
+            helper.make_node(last, ["g3"], ["Y"], **last_attrs),
+        ], [const("W1", 64, 35), const("b1", 64), const("W2", 64, 64), const("W3", 64, 31), const("b3", 31)],
+           rand(5, 35) * 5, [5, 31], opset=20)
+
+    # Performance test: 20 x (Gemm + Relu + Gemm + Gelu). The layers share their weights to keep the file small.
+    # W is scaled by 1/8 to keep the values in the FP16 range: unscaled, they grow to about 1e15 over the 40 layers.
+    nodes, x = [], "X"
+    for i in range(40):
+        y = "Y" if i == 39 else "a{}".format(i)
+        nodes.append(helper.make_node("Gemm", [x, "W", "b"], ["g{}".format(i)]))
+        nodes.append(helper.make_node("Relu", ["g{}".format(i)], [y]) if i % 2 == 0 else
+                     helper.make_node("Gelu", ["g{}".format(i)], [y], approximate="tanh"))
+        x = y
+    graph = helper.make_graph(nodes, "gemm_activation_chain",
+                              [helper.make_tensor_value_info("X", TensorProto.FLOAT, ["N", 256])],
+                              [helper.make_tensor_value_info("Y", TensorProto.FLOAT, ["N", 256])],
+                              [numpy_helper.from_array(rand(256, 256) / 8, "W"), const("b", 256)])
+    model = helper.make_model(graph, opset_imports=[helper.make_opsetid("", 20)])
+    model.ir_version = 8
+    onnx.checker.check_model(model)
+    onnx.save(model, "models/gemm_activation_chain.onnx")
+
+generate_gemm_activations()
