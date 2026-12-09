@@ -5316,3 +5316,49 @@ def generate_duplicate_initializer_model():
     print("wrote", name)
 
 generate_duplicate_initializer_model()
+
+# GELU subgraphs the graph simplifier must handle safely. gelu_value_float_swapped takes its
+# constants from Constant(value_float) and has the Add/Mul operands in the other order, and
+# gelu_approximation_swapped has the tanh form's constants as second inputs: both crashed the
+# importer. gelu_approximation_not_gelu has a different cubic coefficient and must not be fused.
+def generate_gelu_subgraph_constants_models():
+    import math
+    x = np.linspace(-3, 3, 48, dtype=np.float32).reshape(1, 3, 4, 4)
+    io = ([helper.make_tensor_value_info("x", TensorProto.FLOAT, list(x.shape))],
+          [helper.make_tensor_value_info("y", TensorProto.FLOAT, list(x.shape))])
+    erf = np.vectorize(math.erf)
+    def tanh_gelu(c):
+        return 0.5 * x * (1.0 + np.tanh(0.7978845834732056 * (x + c * x ** 3)))
+    def tanh_nodes(c):
+        const = lambda name, v: helper.make_node("Constant", [], [name], value=numpy_helper.from_array(np.array(v, dtype=np.float32)))
+        return [const("c", c), const("k", 0.7978845834732056), const("one", 1.0), const("half", 0.5),
+                helper.make_node("Mul", ["x", "x"], ["x2"]),
+                helper.make_node("Mul", ["x", "x2"], ["x3"]),
+                helper.make_node("Mul", ["x3", "c"], ["cx3"]),
+                helper.make_node("Add", ["x", "cx3"], ["a0"]),
+                helper.make_node("Mul", ["a0", "k"], ["ka"]),
+                helper.make_node("Tanh", ["ka"], ["t"]),
+                helper.make_node("Add", ["t", "one"], ["a1"]),
+                helper.make_node("Mul", ["x", "a1"], ["m"]),
+                helper.make_node("Mul", ["m", "half"], ["y"])]
+    models = {
+        "gelu_value_float_swapped": ([helper.make_node("Constant", [], ["s"], value_float=math.sqrt(2.0)),
+                                      helper.make_node("Constant", [], ["one"], value_float=1.0),
+                                      helper.make_node("Constant", [], ["half"], value_float=0.5),
+                                      helper.make_node("Div", ["x", "s"], ["d"]),
+                                      helper.make_node("Erf", ["d"], ["e"]),
+                                      helper.make_node("Add", ["one", "e"], ["a"]),
+                                      helper.make_node("Mul", ["x", "a"], ["m"]),
+                                      helper.make_node("Mul", ["half", "m"], ["y"])],
+                                     0.5 * x * (1.0 + erf(x / math.sqrt(2.0)))),
+        "gelu_approximation_swapped": (tanh_nodes(0.044714998453855515), tanh_gelu(0.044714998453855515)),
+        "gelu_approximation_not_gelu": (tanh_nodes(0.02), tanh_gelu(0.02)),
+    }
+    for name, (nodes, y) in models.items():
+        graph = helper.make_graph(nodes, name, *io)
+        onnx.save(helper.make_model(graph, opset_imports=[helper.make_opsetid("", 13)]), "models/" + name + ".onnx")
+        np.save("data/input_%s.npy" % name, x)
+        np.save("data/output_%s.npy" % name, y.astype(np.float32))
+        print("wrote", name)
+
+generate_gelu_subgraph_constants_models()
