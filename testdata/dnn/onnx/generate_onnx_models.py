@@ -5274,6 +5274,7 @@ def generate_gemm_activations():
            rand(5, 35) * 5, [5, 31], opset=20)
 
     # Performance test: 20 x (Gemm + Relu + Gemm + Gelu). The layers share their weights to keep the file small.
+    # W is scaled by 1/8 to keep the values in the FP16 range: unscaled, they grow to about 1e15 over the 40 layers.
     nodes, x = [], "X"
     for i in range(40):
         y = "Y" if i == 39 else "a{}".format(i)
@@ -5284,7 +5285,7 @@ def generate_gemm_activations():
     graph = helper.make_graph(nodes, "gemm_activation_chain",
                               [helper.make_tensor_value_info("X", TensorProto.FLOAT, ["N", 256])],
                               [helper.make_tensor_value_info("Y", TensorProto.FLOAT, ["N", 256])],
-                              [const("W", 256, 256), const("b", 256)])
+                              [numpy_helper.from_array(rand(256, 256) / 8, "W"), const("b", 256)])
     model = helper.make_model(graph, opset_imports=[helper.make_opsetid("", 20)])
     model.ir_version = 8
     onnx.checker.check_model(model)
