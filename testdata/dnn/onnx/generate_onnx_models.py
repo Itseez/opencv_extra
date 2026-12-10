@@ -5361,4 +5361,26 @@ def generate_gelu_subgraph_constants_models():
         np.save("data/output_%s.npy" % name, y.astype(np.float32))
         print("wrote", name)
 
+    # A one-element constant of higher rank broadcasts [2, 3] to [1, 2, 3], so these must not be fused.
+    x = np.linspace(-3, 3, 6, dtype=np.float32).reshape(2, 3)
+    rank3 = lambda name, v: helper.make_node("Constant", [], [name], value=numpy_helper.from_array(np.full((1, 1, 1), v, dtype=np.float32)))
+    gelu = [helper.make_node("Constant", [], ["s"], value_float=math.sqrt(2.0)),
+            helper.make_node("Constant", [], ["one"], value_float=1.0), rank3("half", 0.5),
+            helper.make_node("Div", ["x", "s"], ["d"]), helper.make_node("Erf", ["d"], ["e"]),
+            helper.make_node("Add", ["e", "one"], ["a"]), helper.make_node("Mul", ["x", "a"], ["m"]),
+            helper.make_node("Mul", ["m", "half"], ["y"])]
+    approx = tanh_nodes(0.044714998453855515)
+    approx[0] = rank3("c", 0.044714998453855515)
+    models = {
+        "gelu_rank3_constant": (gelu, 0.5 * x * (1.0 + erf(x / math.sqrt(2.0)))),
+        "gelu_approximation_rank3_constant": (approx, 0.5 * x * (1.0 + np.tanh(0.7978845834732056 * (x + 0.044714998453855515 * x ** 3)))),
+    }
+    for name, (nodes, y) in models.items():
+        graph = helper.make_graph(nodes, name, [helper.make_tensor_value_info("x", TensorProto.FLOAT, [2, 3])],
+                                  [helper.make_tensor_value_info("y", TensorProto.FLOAT, [1, 2, 3])])
+        onnx.save(helper.make_model(graph, opset_imports=[helper.make_opsetid("", 13)]), "models/" + name + ".onnx")
+        np.save("data/input_%s.npy" % name, x)
+        np.save("data/output_%s.npy" % name, y.reshape(1, 2, 3).astype(np.float32))
+        print("wrote", name)
+
 generate_gelu_subgraph_constants_models()
