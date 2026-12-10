@@ -1,0 +1,9 @@
+input: "data"
+input_shape { dim: 1 dim: 1 dim: 2 dim: 2 }
+layer {
+  name: "relu1"
+  type: "ReLU"
+  bottom: "data"
+  top: "relu1"
+  custom_group_param: [ { nested_field: 1 } ]
+}
