@@ -2,11 +2,11 @@ import numpy as np
 import onnx
 from onnx import TensorProto, checker, helper, numpy_helper
 
-# Models for Layer_AttentionTiledCUDA: a decomposed BERT self-attention that the 5.x graph engine fuses into one
-# Attention layer, with an optional additive mask input "M". MultiTileAccuracy compares the CUDA output with the
-# CPU one at S = 520 (three query tiles); SubquadraticWorkspace measures device memory at S = 2048. The attention_seq
-# models have a symbolic batch and sequence length: MaskNotBroadcastable feeds attention_seq_mask masks of bad
-# shapes, and the Layer_AttentionONNX perf test sweeps the sequence length.
+# Models for the CUDA Attention tests: a decomposed BERT self-attention with 12 heads of 16 channels that the 5.x graph
+# engine fuses into one Attention layer. The batch and sequence length are symbolic, so each test picks its own:
+# Layer_AttentionTiledCUDA_MultiTile compares CUDA with the CPU at S = 1301 (more than one query tile),
+# SubquadraticWorkspace measures device memory at S = 2048, BadMask feeds attention_seq_mask masks of bad shapes, and
+# the Layer_AttentionONNX perf test sweeps the sequence length.
 
 
 def save_attention(path, B, S, H, Dh, w, bias, mask_dims=None):
@@ -68,28 +68,9 @@ def save_attention(path, B, S, H, Dh, w, bias, mask_dims=None):
 
 rng = np.random.default_rng(0)
 
-# S = 520 gives query tiles of 256, 256 and 8 rows; the same weights for every mask layout
-B, S, H, Dh = 2, 520, 4, 16
+# Unmasked, with a mask of any shape, and with a [B, H, S, S] mask summed from per-query and per-key inputs
+B, S, H, Dh = "batch", "seq", 12, 16
 C = H * Dh
-w = rng.uniform(-0.2, 0.2, (C, 3 * C)).astype(np.float32)
-bias = rng.uniform(-0.1, 0.1, (3 * C,)).astype(np.float32)
-for suffix, mask_dims in (("", None),
-                          ("_mask_1x1x1xS", [1, 1, 1, S]),
-                          ("_mask_1x1xSxS", [1, 1, S, S]),
-                          ("_mask_Bx1xSxS", [B, 1, S, S]),
-                          ("_mask_BxHxSxS", [B, H, S, S])):
-    save_attention("models/attention_tiled" + suffix + ".onnx", B, S, H, Dh, w, bias, mask_dims)
-
-# S = 2048 with 12 heads: dense scores [B*H, S, S] take 384 MiB in FP32; the hidden size only scales the projections
-B, S, H, Dh = 2, 2048, 12, 16
-C = H * Dh
-save_attention("models/attention_tiled_s2048.onnx", B, S, H, Dh,
-               rng.uniform(-0.05, 0.05, (C, 3 * C)).astype(np.float32),
-               rng.uniform(-0.05, 0.05, (3 * C,)).astype(np.float32))
-
-# The same layer with a symbolic batch and sequence length: unmasked, with a mask of any shape, and with a
-# [B, H, S, S] mask summed from per-query and per-key inputs
-B, S = "batch", "seq"
 w = rng.uniform(-0.05, 0.05, (C, 3 * C)).astype(np.float32)
 bias = rng.uniform(-0.05, 0.05, (3 * C,)).astype(np.float32)
 save_attention("models/attention_seq.onnx", B, S, H, Dh, w, bias)
