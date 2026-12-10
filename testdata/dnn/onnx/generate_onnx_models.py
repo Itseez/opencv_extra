@@ -5358,4 +5358,16 @@ def generate_fusion_wrong_constant_models():
         np.save("data/output_%s.npy" % name, y.astype(np.float32))
         print("wrote", name)
 
+    # The right value 1, but as a [1,1,1,1] tensor it broadcasts [2,3,4] to [1,2,3,4], so Mish must not be fused.
+    name = "mish_rank4_constant_no_fusion"
+    nodes = [helper.make_node("Exp", ["x"], ["e"]), const("c", np.ones((1, 1, 1, 1))), helper.make_node("Add", ["e", "c"], ["a"]),
+             helper.make_node("Log", ["a"], ["sp"]), helper.make_node("Tanh", ["sp"], ["t"]), helper.make_node("Mul", ["x", "t"], ["y"])]
+    y = (x * np.tanh(np.log(np.exp(x) + 1.0))).reshape(1, *x.shape)
+    graph = helper.make_graph(nodes, name, [helper.make_tensor_value_info("x", TensorProto.FLOAT, list(x.shape))],
+                              [helper.make_tensor_value_info("y", TensorProto.FLOAT, list(y.shape))])
+    onnx.save(helper.make_model(graph, opset_imports=[helper.make_opsetid("", 11)]), "models/" + name + ".onnx")
+    np.save("data/input_%s.npy" % name, x)
+    np.save("data/output_%s.npy" % name, y.astype(np.float32))
+    print("wrote", name)
+
 generate_fusion_wrong_constant_models()
