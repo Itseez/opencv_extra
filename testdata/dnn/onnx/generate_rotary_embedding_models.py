@@ -71,23 +71,20 @@ def save_rotary_chain_model(filename, depth=16):
 if __name__ == "__main__":
     os.makedirs(MODELS_DIR, exist_ok=True)
     B, H, S, D, Smax = 2, 4, 11, 32, 32
-    for is_4d in (False, True):
-        for interleaved in (0, 1):
-            for has_pos in (False, True):
-                rdim = 16 if (has_pos and (is_4d or interleaved)) else 0
-                eff_rdim = rdim if rdim > 0 else D
-                x_dims = [B, H, S, D] if is_4d else [B, S, H * D]
-                c_dims = [Smax, eff_rdim // 2] if has_pos else [B, S, eff_rdim // 2]
-                tag = (
-                    f"{'4d' if is_4d else '3d'}"
-                    f"_{'interleaved' if interleaved else 'half'}"
-                    f"_{'pos' if has_pos else 'nopos'}"
-                    f"{'_partial' if rdim > 0 else ''}"
-                )
-                save_rotary_model(
-                    f"rotary_embedding_{tag}.onnx",
-                    x_dims, c_dims, has_pos, [B, S],
-                    0 if is_4d else H, interleaved, rdim)
+    # 3D input only: the ONNX conformance tests cover the 4D kernels
+    for interleaved in (0, 1):
+        for has_pos in (False, True):
+            rdim = 16 if (has_pos and interleaved) else 0
+            eff_rdim = rdim if rdim > 0 else D
+            c_dims = [Smax, eff_rdim // 2] if has_pos else [B, S, eff_rdim // 2]
+            tag = (
+                f"3d_{'interleaved' if interleaved else 'half'}"
+                f"_{'pos' if has_pos else 'nopos'}"
+                f"{'_partial' if rdim > 0 else ''}"
+            )
+            save_rotary_model(
+                f"rotary_embedding_{tag}.onnx",
+                [B, S, H * D], c_dims, has_pos, [B, S], H, interleaved, rdim)
 
     # Full-rotary 4D with position_ids for out-of-range error reporting check
     save_rotary_model(
