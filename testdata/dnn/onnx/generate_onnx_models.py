@@ -5343,4 +5343,19 @@ def generate_celu_subgraph_models():
         np.save("data/output_%s.npy" % name, y)
         print("wrote", name)
 
+    # A one-element alpha of higher rank broadcasts [2, 3] to [1, 2, 3], so it must not be fused.
+    name = "celu_alpha_rank3"
+    x = np.linspace(-4, 4, 6, dtype=np.float32).reshape(2, 3)
+    y = np.where(x > 0, x, 2.0 * (np.exp(x / 2.0) - 1.0)).astype(np.float32).reshape(1, 2, 3)
+    nodes = [helper.make_node("Constant", [], ["a"], value=numpy_helper.from_array(np.full((1, 1, 1), 2.0, dtype=np.float32))),
+             helper.make_node("Div", ["x", "a"], ["d"]),
+             helper.make_node("Elu", ["d"], ["e"], alpha=1.0),
+             helper.make_node("Mul", ["a", "e"], ["y"])]
+    graph = helper.make_graph(nodes, name, [helper.make_tensor_value_info("x", TensorProto.FLOAT, [2, 3])],
+                              [helper.make_tensor_value_info("y", TensorProto.FLOAT, [1, 2, 3])])
+    onnx.save(helper.make_model(graph, opset_imports=[helper.make_opsetid("", 15)]), "models/" + name + ".onnx")
+    np.save("data/input_%s.npy" % name, x)
+    np.save("data/output_%s.npy" % name, y)
+    print("wrote", name)
+
 generate_celu_subgraph_models()
