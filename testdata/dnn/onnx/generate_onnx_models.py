@@ -1143,6 +1143,21 @@ model = Resize(input)
 save_data_and_model("resize_size_opset11", input, model, 11)
 save_data_and_model("resize_size_opset13", input, model, 13)
 
+class ResizeScaleFactor(nn.Module):
+    def __init__(self, scale_factor):
+        super(ResizeScaleFactor, self).__init__()
+        self.scale_factor = scale_factor
+
+    def forward(self, x):
+        return F.interpolate(x, scale_factor=self.scale_factor, mode="bilinear", align_corners=False)
+
+# input_size * scale is not an integer: the output size is floored, but the
+# coordinates are still mapped with the given scale, not with output/input size.
+input = Variable(torch.randn(1, 2, 9, 11))
+save_data_and_model("resize_bilinear_scale_down_not_exact", input, ResizeScaleFactor(0.5), 13)
+input = Variable(torch.randn(1, 2, 5, 7))
+save_data_and_model("resize_bilinear_scale_up_not_exact", input, ResizeScaleFactor((2.5, 1.6)), 13)
+
 class ShapeConst(nn.Module):
     def __init__(self):
         super(ShapeConst, self).__init__()
