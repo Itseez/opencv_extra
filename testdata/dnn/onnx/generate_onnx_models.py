@@ -4598,6 +4598,19 @@ def generate_attention_mask_models():
          [x_info, helper.make_tensor_value_info("M", TensorProto.FLOAT, [batch, 1, seq, seq])],
          initializers, [("X", x), ("M", additive_mask)])
 
+    # The same attention with its mask added up from a padding mask and a bias after the Q, K and V
+    # projections: the fused Attention layer has to run after that Add
+    padding = np.where(mask[:, None, None, :] > 0, 0, -10000).astype(np.float32)
+    bias = rng.uniform(-1, 0, (1, 1, seq, seq)).astype(np.float32)
+    late_mask = nodes[:12] + [helper.make_node("Add", ["P", "Bias"], ["M"]),
+                              helper.make_node("MatMul", ["Qt", "Kt"], ["scores"]),
+                              helper.make_node("Div", ["scores", "scale"], ["scaled"]),
+                              helper.make_node("Add", ["scaled", "M"], ["masked"])] + nodes[15:]
+    save("attention_bert_mask_after_qkv", late_mask,
+         [x_info, helper.make_tensor_value_info("P", TensorProto.FLOAT, [batch, 1, 1, seq]),
+          helper.make_tensor_value_info("Bias", TensorProto.FLOAT, [1, 1, seq, seq])],
+         initializers, [("X", x), ("P", padding), ("Bias", bias)])
+
 generate_attention_mask_models()
 
 def generate_deconv_gemm():
