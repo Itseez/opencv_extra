@@ -5316,3 +5316,46 @@ def generate_duplicate_initializer_model():
     print("wrote", name)
 
 generate_duplicate_initializer_model()
+
+# Celu written out as Div -> Elu -> Mul, the pattern the graph simplifier fuses into Celu.
+# celu_function_body is the ONNX Celu function body: alpha comes from Constant(value_float) through
+# CastLike. celu_mul_alpha_second has the alpha as the second Mul input. Both crashed the importer.
+def generate_celu_subgraph_models():
+    x = np.linspace(-4, 4, 48, dtype=np.float32).reshape(1, 3, 4, 4)
+    y = np.where(x > 0, x, 2.0 * (np.exp(x / 2.0) - 1.0)).astype(np.float32)
+    io = ([helper.make_tensor_value_info("x", TensorProto.FLOAT, list(x.shape))],
+          [helper.make_tensor_value_info("y", TensorProto.FLOAT, list(x.shape))])
+    models = {
+        "celu_function_body": [helper.make_node("Constant", [], ["a"], value_float=2.0),
+                               helper.make_node("CastLike", ["a", "x"], ["ac"]),
+                               helper.make_node("Div", ["x", "ac"], ["d"]),
+                               helper.make_node("Elu", ["d"], ["e"], alpha=1.0),
+                               helper.make_node("Mul", ["ac", "e"], ["y"])],
+        "celu_mul_alpha_second": [helper.make_node("Constant", [], ["a"], value=numpy_helper.from_array(np.array([2.0], dtype=np.float32))),
+                                  helper.make_node("Div", ["x", "a"], ["d"]),
+                                  helper.make_node("Elu", ["d"], ["e"], alpha=1.0),
+                                  helper.make_node("Mul", ["e", "a"], ["y"])],
+    }
+    for name, nodes in models.items():
+        graph = helper.make_graph(nodes, name, *io)
+        onnx.save(helper.make_model(graph, opset_imports=[helper.make_opsetid("", 15)]), "models/" + name + ".onnx")
+        np.save("data/input_%s.npy" % name, x)
+        np.save("data/output_%s.npy" % name, y)
+        print("wrote", name)
+
+    # A one-element alpha of higher rank broadcasts [2, 3] to [1, 2, 3], so it must not be fused.
+    name = "celu_alpha_rank3"
+    x = np.linspace(-4, 4, 6, dtype=np.float32).reshape(2, 3)
+    y = np.where(x > 0, x, 2.0 * (np.exp(x / 2.0) - 1.0)).astype(np.float32).reshape(1, 2, 3)
+    nodes = [helper.make_node("Constant", [], ["a"], value=numpy_helper.from_array(np.full((1, 1, 1), 2.0, dtype=np.float32))),
+             helper.make_node("Div", ["x", "a"], ["d"]),
+             helper.make_node("Elu", ["d"], ["e"], alpha=1.0),
+             helper.make_node("Mul", ["a", "e"], ["y"])]
+    graph = helper.make_graph(nodes, name, [helper.make_tensor_value_info("x", TensorProto.FLOAT, [2, 3])],
+                              [helper.make_tensor_value_info("y", TensorProto.FLOAT, [1, 2, 3])])
+    onnx.save(helper.make_model(graph, opset_imports=[helper.make_opsetid("", 15)]), "models/" + name + ".onnx")
+    np.save("data/input_%s.npy" % name, x)
+    np.save("data/output_%s.npy" % name, y)
+    print("wrote", name)
+
+generate_celu_subgraph_models()
