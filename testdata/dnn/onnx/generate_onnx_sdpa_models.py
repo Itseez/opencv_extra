@@ -103,6 +103,25 @@ def save_model_and_data(name, B, H, S_q, S_kv, D, D_v, scale, seed):
     print(f"[ok] {name}: Q{list(q.shape)} KT{list(kt.shape)} V{list(v.shape)} -> Y{list(y.shape)} (scale={scale:g})")
 
 
+def save_perf_model(name, scale):
+    """Dynamic-shape single-node SDPA model for perf_layer.cpp."""
+    Q  = helper.make_tensor_value_info("Q",  TensorProto.FLOAT, ["B", "H", "S", "D"])
+    KT = helper.make_tensor_value_info("KT", TensorProto.FLOAT, ["B", "H", "D", "S"])
+    V  = helper.make_tensor_value_info("V",  TensorProto.FLOAT, ["B", "H", "S", "D"])
+    Y  = helper.make_tensor_value_info("Y",  TensorProto.FLOAT, ["B", "S", "HD"])
+
+    sdpa_node = helper.make_node("SDPA", ["Q", "KT", "V"], ["Y"], scale=float(scale))
+    graph = helper.make_graph([sdpa_node], name, [Q, KT, V], [Y])
+    model = helper.make_model(
+        graph, opset_imports=[helper.make_opsetid("", 13)],
+        producer_name="opencv-sdpa-gen")
+    model.ir_version = 8
+    os.makedirs(MODELS_DIR, exist_ok=True)
+    out_path = os.path.join(MODELS_DIR, f"{name}.onnx")
+    onnx.save(model, out_path)
+    print(f"[ok] {name}: dynamic perf model (scale={scale:g}, {os.path.getsize(out_path)} bytes)")
+
+
 if __name__ == "__main__":
     save_model_and_data("sdpa_single_head",
                         B=1, H=1, S_q=8,  S_kv=8,  D=8,  D_v=8,
@@ -113,3 +132,13 @@ if __name__ == "__main__":
     save_model_and_data("sdpa_cross_attention",
                         B=1, H=2, S_q=12, S_kv=20, D=16, D_v=24,
                         scale=math.sqrt(16.0), seed=24680)
+    save_model_and_data("sdpa_tiled_q",
+                        B=1, H=2, S_q=270, S_kv=16, D=16, D_v=16,
+                        scale=math.sqrt(16.0), seed=13579)
+    save_model_and_data("sdpa_fallback_odd_dim",
+                        B=1, H=2, S_q=16, S_kv=20, D=12, D_v=13,
+                        scale=math.sqrt(12.0), seed=97531)
+    save_model_and_data("sdpa_unit_scale",
+                        B=1, H=2, S_q=16, S_kv=16, D=16, D_v=16,
+                        scale=1.0, seed=11223)
+    save_perf_model("sdpa_perf", scale=math.sqrt(64.0))
